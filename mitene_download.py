@@ -83,7 +83,13 @@ async def async_main() -> None:
 
   download_coroutines = []
   async with aiohttp.ClientSession(
-    timeout=aiohttp.ClientTimeout(total=datetime.timedelta(minutes=30).total_seconds())
+    timeout=aiohttp.ClientTimeout(total=datetime.timedelta(minutes=30).total_seconds()),
+    headers={
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+      "Accept-Language": "en-GB,en;q=0.9",
+      "Referer": "https://mitene.us/",
+    },
   ) as session:
     page = 1
     while True:
@@ -108,7 +114,6 @@ async def async_main() -> None:
         authenticity_token = response_text.split('name="authenticity_token" value="')[
           1
         ].split('"')[0]
-        assert authenticity_token, "Could not parse authenticity token"
         r = await session.post(
           f"{args.album_url}/login",
           data={
@@ -116,17 +121,17 @@ async def async_main() -> None:
             "authenticity_token": authenticity_token,
           },
         )
+        response_text = await r.text()
         if r.url.path.endswith("/login"):
-          print("Could not authenticate, maybe password is incorrect", file=sys.stderr)
-          sys.exit(1)
-        continue
+          raise ValueError("Authentication failed. Check the album password.")
 
-      page_text = response_text.split(";gon.media=")[1].split(
-        ";gon.familyUserIdToColorMap="
-      )[0]
-      data = json.loads(page_text)
-
-      page += 1
+      media_position = response_text.find("gon.media")
+      if media_position == -1:
+        raise ValueError(f"Could not find gon.media on album page {page}.")
+      json_start = response_text.find("{", media_position)
+      if json_start == -1:
+        raise ValueError("Could not find the media JSON object.")
+      data, _ = json.JSONDecoder().raw_decode(response_text[json_start:])
       if not data["mediaFiles"]:
         break
       for media in data["mediaFiles"]:
@@ -164,6 +169,10 @@ async def async_main() -> None:
             and comment_file.read_text(encoding="utf-8") == comment_text
           ):
             comment_file.write_text(comment_text, encoding="utf-8")
+
+      if not data.get("hasNext", False):
+        break
+      page += 1
 
     await gather_with_concurrency(4, *download_coroutines)
   await session.close()
