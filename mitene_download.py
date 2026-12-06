@@ -13,7 +13,7 @@ import os
 import pathlib
 import sys
 import urllib.parse
-from typing import Awaitable
+from collections.abc import Awaitable
 
 import aiohttp
 
@@ -40,12 +40,16 @@ async def download_media(
   if not os.path.exists(destination_filename):
     if verbose:
       print(f"Downloading {media_name} ⏳", flush=True)
-    with open(destination_filename + ".tmp", "wb") as f:
-      r = await session.get(url)
-      r.raise_for_status()
+    r = await session.get(url)
+    r.raise_for_status()
+    tmp = destination_filename + ".tmp"
+    f = await asyncio.to_thread(open, tmp, "wb")
+    try:
       async for chunk in r.content.iter_chunked(1024):
-        f.write(chunk)
-    os.rename(destination_filename + ".tmp", destination_filename)
+        await asyncio.to_thread(f.write, chunk)
+    finally:
+      await asyncio.to_thread(f.close)
+    os.rename(tmp, destination_filename)
   elif verbose:
     print(f"{media_name} already downloaded ✔️", flush=True)
 
@@ -139,9 +143,10 @@ async def async_main() -> None:
           media.get("expiringVideoUrl", media["expiringUrl"])
         ).path.split("/")[-1]
         filename = f"{media['tookAt']}-{filename}".replace(":", "")
-        if not os.path.splitext(filename)[1]:
-          if ext := mimetypes.guess_extension(media["contentType"]):
-            filename = filename + ext
+        if not os.path.splitext(filename)[1] and (
+          ext := mimetypes.guess_extension(media["contentType"])
+        ):
+          filename = filename + ext
         destination_filename = os.path.join(
           args.destination_directory,
           filename,
